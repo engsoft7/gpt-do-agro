@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -62,8 +62,14 @@ def build_prompt(
     return system, user
 
 
-def validate_response(text: str) -> Dict[str, object]:
-    """Extrai e valida o JSON da resposta; devolve um erro estruturado se falhar."""
+def validate_response(
+    text: str, domain_kb: Optional[List[Dict[str, str]]] = None
+) -> Dict[str, object]:
+    """Extrai e valida o JSON da resposta; devolve um erro estruturado se falhar.
+
+    Com ``domain_kb``, descarta fontes que não existem nele e rebaixa a confiança
+    para "unknown" quando falta uma fonte válida.
+    """
     try:
         match = re.search(r"\{.*\}", text or "", re.DOTALL)
         if match is None:
@@ -73,6 +79,14 @@ def validate_response(text: str) -> Dict[str, object]:
         for key in ("answer", "sources", "confidence"):
             if key not in data:
                 raise ValueError(f"Campo ausente: {key}")
+
+        if domain_kb is not None:
+            ids = [d["id"] for d in domain_kb]
+            citadas = data["sources"] if isinstance(data["sources"], list) else []
+            data["sources"] = [s for s in citadas if s in ids]
+            if not data["sources"] or len(data["sources"]) < len(citadas):
+                data["confidence"] = "unknown"
+                data["notes"] = "Resposta sem fonte válida no DOMAIN_KB"
 
         return data
     except Exception as e:  # noqa: BLE001 - devolve erro estruturado
