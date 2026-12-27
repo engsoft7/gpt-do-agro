@@ -1,4 +1,8 @@
 import json
+import re
+from pathlib import Path
+
+import pytest
 
 from gptdoagro.chatbot_core import (
     PromptTemplates,
@@ -64,3 +68,28 @@ def test_validate_response_sem_json():
     assert data["answer"] == "Erro de validação"
     assert data["confidence"] == "unknown"
     assert data["sources"] == []
+
+
+def _validar_do_notebook(texto):
+    caminho = Path(__file__).parent.parent / "Projeto_1_Chatbot.ipynb"
+    celulas = json.loads(caminho.read_text(encoding="utf-8"))["cells"]
+    codigo = next("".join(c["source"]) for c in celulas
+                  if "def validate_response" in "".join(c["source"]))
+    v = {"re": re, "json": json, "domain_kb": KB}
+    exec(codigo, v)
+    return v["validate_response"](texto)
+
+
+@pytest.mark.parametrize("fontes, confianca, sobram", [
+    (["kb1"], "high", ["kb1"]),
+    (["kb9"], "unknown", []),          # fonte inventada
+    (["kb1", "kb9"], "unknown", ["kb1"]),
+    ([], "unknown", []),               # resposta sem fonte
+    ("kb1", "unknown", []),            # formato errado
+])
+def test_fontes_conferidas_no_modulo_e_no_notebook(fontes, confianca, sobram):
+    bruto = json.dumps({"answer": "ok", "sources": fontes, "confidence": "high"})
+    for data in (validate_response(bruto, KB), _validar_do_notebook(bruto)):
+        assert data["answer"] == "ok"
+        assert data["confidence"] == confianca
+        assert data["sources"] == sobram
